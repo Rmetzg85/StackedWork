@@ -387,7 +387,7 @@ export default function StackedWork() {
   };
 
   const [trialStarting, setTrialStarting] = useState(false);
-  const startTrialCheckout = async () => {
+  const startCheckout = async (plan?: "founding") => {
     if (trialStarting) return;
     setTrialStarting(true);
     try {
@@ -395,17 +395,19 @@ export default function StackedWork() {
       const res = await fetch("/api/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) },
-        body: JSON.stringify({ email: userEmail }),
+        body: JSON.stringify(plan === "founding" ? { email: userEmail, plan: "founding" } : { email: userEmail }),
       });
       const data = await res.json().catch(() => ({}));
       if (data.url) { window.location.href = data.url; return; }
       throw new Error(data.error || "Checkout failed");
     } catch (err: any) {
-      alert(`Couldn't start your trial: ${err?.message || "please try again."}`);
+      alert(plan === "founding" ? `Couldn't open checkout: ${err?.message || "please try again."}` : `Couldn't start your trial: ${err?.message || "please try again."}`);
     } finally {
       setTrialStarting(false);
     }
   };
+  const startTrialCheckout = () => { void startCheckout(); };
+  const startFoundingCheckout = () => { void startCheckout("founding"); };
 
   const handleManageBilling = async () => {
     if (billingLoading) return;
@@ -1076,6 +1078,7 @@ export default function StackedWork() {
   const handleSubscribe = () => {
     window.location.href = "/login?mode=signup";
   };
+  const foundingHref = "/login?mode=signup&plan=founding";
   const toastStack = (toasts.length>0&&<div role="status" aria-live="assertive" style={{position:"fixed",bottom:84,left:"50%",transform:"translateX(-50%)",zIndex:200,display:"flex",flexDirection:"column",gap:8,width:"calc(100% - 32px)",maxWidth:420}}>
           {toasts.map(t=><div key={t.id} style={{padding:"12px 14px",borderRadius:10,fontSize:13,fontWeight:600,boxShadow:"0 8px 30px rgba(0,0,0,0.25)",display:"flex",gap:10,alignItems:"flex-start",justifyContent:"space-between",background:t.kind==="error"?"#FEE2E2":t.kind==="success"?"#D1FAE5":"#F1F5F9",color:t.kind==="error"?"#991B1B":t.kind==="success"?"#065F46":"#334155",border:`1px solid ${t.kind==="error"?"#FECACA":t.kind==="success"?"#6EE7B7":"#E2E8F0"}`}}>
             <span>{t.msg}</span>
@@ -1107,6 +1110,7 @@ export default function StackedWork() {
         </p>
         <div style={{display:"flex",gap:12,flexWrap:"wrap",justifyContent:"center"}}>
           <button onClick={subStatus === "past_due" && stripeCustomerId ? handleManageBilling : startTrialCheckout} disabled={trialStarting} style={{background:`linear-gradient(135deg,${G},${GD})`,color:"#132440",border:"none",padding:"14px 32px",fontSize:15,fontWeight:700,borderRadius:6,cursor:trialStarting?"wait":"pointer",fontFamily:"'DM Sans'",opacity:trialStarting?0.7:1}}>{trialStarting ? "Opening..." : noSub ? "Start Free Trial" : "Reactivate Subscription"}</button>
+          {noSub && <button onClick={startFoundingCheckout} disabled={trialStarting} style={{background:"transparent",color:G,border:"1px solid rgba(200,230,74,0.45)",padding:"14px 32px",fontSize:15,fontWeight:700,borderRadius:6,cursor:trialStarting?"wait":"pointer",fontFamily:"'DM Sans'",opacity:trialStarting?0.7:1}}>{trialStarting ? "Opening..." : "Founding member: pay $49.99 today"}</button>}
           {stripeCustomerId && !noSub && (
             <button onClick={handleManageBilling} disabled={billingLoading} style={{background:"transparent",color:"#F5F0EB",border:"1px solid rgba(255,255,255,0.25)",padding:"14px 32px",fontSize:15,fontWeight:600,borderRadius:6,cursor:billingLoading?"wait":"pointer",fontFamily:"'DM Sans'",opacity:billingLoading?0.6:1}}>{billingLoading?"Opening...":"Manage Billing"}</button>
           )}
@@ -1191,6 +1195,7 @@ export default function StackedWork() {
             <p style={{fontSize:14,color:"#64748B",marginBottom:20,lineHeight:1.5}}>Start your free {TD}-day trial to {demoGate}. The demo data here is sample data and isn&apos;t saved.</p>
             <div style={{display:"flex",flexDirection:"column",gap:10}}>
               <Btn onClick={handleSubscribe} style={{padding:12,fontSize:14}}>Start free trial</Btn>
+              <a href={foundingHref} style={{fontSize:13,fontWeight:600,color:GD,textDecoration:"underline"}}>Founding member: start today at $49.99/mo</a>
               <BtnO onClick={()=>{window.location.href="/login?mode=signin";}} style={{padding:12,fontSize:14}}>I already have an account</BtnO>
               <span onClick={()=>setDemoGate(null)} style={{fontSize:13,color:"#64748B",cursor:"pointer",marginTop:4}}>Keep exploring the demo</span>
             </div>
@@ -2288,6 +2293,8 @@ export default function StackedWork() {
           <button onClick={handleSubscribe} style={{background:`linear-gradient(135deg,${G},${GD})`,color:"#132440",border:"none",padding:"18px 40px",fontSize:17,fontWeight:700,fontFamily:"'DM Sans'",borderRadius:6,cursor:"pointer"}}>{t.btnTrial}</button>
           <button onClick={()=>setPage("app")} style={{background:"transparent",color:G,border:"2px solid rgba(200,230,74,0.25)",padding:"16px 38px",fontSize:17,fontWeight:600,fontFamily:"'DM Sans'",borderRadius:6,cursor:"pointer"}}>{t.btnDemo}</button>
         </div>
+        <a href={foundingHref} data-testid="founding-cta" style={{position:"relative",zIndex:1,marginTop:18,color:G,fontSize:15,fontWeight:600,textDecoration:"underline"}}>Founding member: start today at $49.99/mo</a>
+        <p style={{position:"relative",zIndex:1,marginTop:6,maxWidth:420,fontSize:13,color:"rgba(245,240,235,0.45)",lineHeight:1.5}}>Monthly. Cancel anytime. Charged today — skips the free trial.</p>
         <HeroDemoVideo />
       </section>
       <section style={{padding:"72px 24px 80px",maxWidth:600,margin:"0 auto",textAlign:"center"}}>
@@ -2298,6 +2305,7 @@ export default function StackedWork() {
           <input name="email" type="email" placeholder={t.signupPlaceholder} required style={{flex:1,minWidth:220,padding:"14px 18px",borderRadius:8,border:"1px solid rgba(255,255,255,0.15)",background:"rgba(255,255,255,0.06)",color:"#fff",fontSize:15,fontFamily:"'DM Sans'",outline:"none"}} />
           <button type="submit" style={{background:`linear-gradient(135deg,${G},${GD})`,color:"#132440",border:"none",padding:"14px 28px",borderRadius:8,fontSize:15,fontWeight:700,cursor:"pointer",fontFamily:"'DM Sans'",whiteSpace:"nowrap"}}>{t.signupBtn}</button>
         </form>
+        <p style={{marginTop:16,fontSize:14}}><a href={foundingHref} data-testid="founding-signup" style={{color:G,fontWeight:600}}>Founding member: start today at $49.99/mo</a></p>
         <p style={{marginTop:16,fontSize:12,color:"rgba(245,240,235,0.25)",fontFamily:"'Space Mono'"}}>{t.signupSmall}</p>
       </section>
       {AD_VIDEO_URL && (
@@ -2396,6 +2404,7 @@ export default function StackedWork() {
         <h2 style={{position:"relative",zIndex:1,fontSize:"clamp(34px,5vw,56px)",fontWeight:700,letterSpacing:"-0.03em",maxWidth:600,margin:"0 auto 16px"}}>{t.ctaTitle}</h2>
         <p style={{position:"relative",zIndex:1,fontSize:17,color:"rgba(245,240,235,0.5)",maxWidth:480,margin:"0 auto 44px"}}>{t.ctaDesc}</p>
         <button onClick={handleSubscribe} style={{position:"relative",zIndex:1,background:`linear-gradient(135deg,${G},${GD})`,color:"#132440",border:"none",padding:"20px 48px",fontSize:18,fontWeight:700,fontFamily:"'DM Sans'",borderRadius:6,cursor:"pointer"}}>{t.ctaBtn}</button>
+        <p style={{position:"relative",zIndex:1,marginTop:16}}><a href={foundingHref} data-testid="founding-cta-bottom" style={{color:G,fontSize:15,fontWeight:600,textDecoration:"underline"}}>Founding member: start today at $49.99/mo</a></p>
         <p style={{position:"relative",zIndex:1,marginTop:22,fontSize:12,color:"rgba(245,240,235,0.3)",fontFamily:"'Space Mono'"}}>{t.ctaSmall}</p>
       </section>
       <section style={{padding:"60px 24px",textAlign:"center",borderTop:"1px solid rgba(255,255,255,0.05)"}}>
