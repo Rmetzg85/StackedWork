@@ -39,56 +39,81 @@ export async function POST(request) {
     }).catch(() => {}); // never block webhook response
   };
 
+  // Writes the Stripe subscription status (trialing or active) onto public.subscriptions.
+  // Pay-now founding checkouts have no trial, so Stripe's status is "active" once the first invoice is paid.
+  const syncSubscription = async (subscription: Stripe.Subscription, notify: boolean) => {
+    const customerId = typeof subscription.customer === "string" ? subscription.customer : subscription.customer.id;
+    const customerRaw = await stripe.customers.retrieve(customerId);
+    const email = customerRaw.deleted ? null : (customerRaw as Stripe.Customer).email;
+
+    if (notify) {
+      const trialEnd = subscription.trial_end
+        ? new Date(subscription.trial_end * 1000).toLocaleDateString("en-US", { timeZone: "America/New_York", month: "long", day: "numeric", year: "numeric" })
+        : null;
+      const paidNow = subscription.metadata?.offer === "founding";
+      await notifyOwner(
+        `🎉 New StackedWork subscriber — ${email}`,
+        `<div style="font-family:sans-serif;max-width:500px">
+          <h2 style="color:#132440">New Subscriber!</h2>
+          <p><strong>Email:</strong> ${email}</p>
+          <p><strong>Status:</strong> ${subscription.status}</p>
+          ${paidNow ? `<p><strong>Plan:</strong> Founding member — paid today, no trial.</p>` : ""}
+          ${trialEnd ? `<p><strong>Trial ends:</strong> ${trialEnd}</p>` : ""}
+          <p style="margin-top:24px;color:#666">Reach out within 24 hours to get them set up.</p>
+        </div>`
+      );
+    }
+
+    const { error: upsertErr } = await supabase.from("subscriptions").upsert({
+      stripe_customer_id: customerId,
+      stripe_subscription_id: subscription.id,
+      email,
+      status: subscription.status,
+      plan: "base",
+      price_id: subscription.items.data[0]?.price.id,
+      current_period_start: new Date(subscription.current_period_start * 1000).toISOString(),
+      current_period_end: new Date(subscription.current_period_end * 1000).toISOString(),
+      trial_end: subscription.trial_end ? new Date(subscription.trial_end * 1000).toISOString() : null,
+      cancel_at: subscription.cancel_at ? new Date(subscription.cancel_at * 1000).toISOString() : null,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "stripe_subscription_id" });
+    // Previously ignored. Surface it in Vercel logs (e.g. missing columns before schema_align is applied).
+    if (upsertErr) console.error("subscriptions upsert failed:", upsertErr.code, upsertErr.message);
+
+    // Link to the Supabase user when checkout carried a verified user id (see /api/checkout).
+    // Separate update so a missing user_id column (migration 20261002060100 not applied yet)
+    // can never break the main subscription write.
+    const linkedUserId = subscription.metadata?.user_id;
+    if (linkedUserId && /^[0-9a-f-]{36}$/i.test(linkedUserId)) {
+      const { error: linkErr } = await supabase.from("subscriptions")
+        .update({ user_id: linkedUserId })
+        .eq("stripe_subscription_id", subscription.id);
+      if (linkErr && linkErr.code !== "42703") console.warn("subscriptions user_id link:", linkErr.message);
+    }
+  };
+
   try {
     switch (event.type) {
       case "customer.subscription.created":
       case "customer.subscription.updated": {
-        const subscription = event.data.object;
-        const customerRaw = await stripe.customers.retrieve(subscription.customer);
-        const email = customerRaw.deleted ? null : (customerRaw as Stripe.Customer).email;
-
-        if (event.type === "customer.subscription.created") {
-          const trialEnd = subscription.trial_end
-            ? new Date(subscription.trial_end * 1000).toLocaleDateString("en-US", { timeZone: "America/New_York", month: "long", day: "numeric", year: "numeric" })
-            : null;
-          await notifyOwner(
-            `🎉 New StackedWork subscriber — ${email}`,
-            `<div style="font-family:sans-serif;max-width:500px">
-              <h2 style="color:#132440">New Subscriber!</h2>
-              <p><strong>Email:</strong> ${email}</p>
-              <p><strong>Status:</strong> ${subscription.status}</p>
-              ${trialEnd ? `<p><strong>Trial ends:</strong> ${trialEnd}</p>` : ""}
-              <p style="margin-top:24px;color:#666">Reach out within 24 hours to get them set up.</p>
-            </div>`
-          );
-        }
-
-        const { error: upsertErr } = await supabase.from("subscriptions").upsert({
-          stripe_customer_id: subscription.customer,
-          stripe_subscription_id: subscription.id,
-          email,
-          status: subscription.status,
-          plan: "base",
-          price_id: subscription.items.data[0]?.price.id,
-          current_period_start: new Date(subscription.current_period_start * 1000).toISOString(),
-          current_period_end: new Date(subscription.current_period_end * 1000).toISOString(),
-          trial_end: subscription.trial_end ? new Date(subscription.trial_end * 1000).toISOString() : null,
-          cancel_at: subscription.cancel_at ? new Date(subscription.cancel_at * 1000).toISOString() : null,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: "stripe_subscription_id" });
-        // Previously ignored. Surface it in Vercel logs (e.g. missing columns before schema_align is applied).
-        if (upsertErr) console.error("subscriptions upsert failed:", upsertErr.code, upsertErr.message);
-
-        // Link to the Supabase user when checkout carried a verified user id (see /api/checkout).
-        // Separate update so a missing user_id column (migration 20261002060100 not applied yet)
-        // can never break the main subscription write.
-        const linkedUserId = (subscription.metadata as Record<string, string> | undefined)?.user_id;
-        if (linkedUserId && /^[0-9a-f-]{36}$/i.test(linkedUserId)) {
-          const { error: linkErr } = await supabase.from("subscriptions")
-            .update({ user_id: linkedUserId })
-            .eq("stripe_subscription_id", subscription.id);
-          if (linkErr && linkErr.code !== "42703") console.warn("subscriptions user_id link:", linkErr.message);
-        }
+        const subscription = event.data.object as Stripe.Subscription;
+        await syncSubscription(subscription, event.type === "customer.subscription.created");
+        break;
+      }
+      case "checkout.session.completed":
+      case "checkout.session.async_payment_succeeded": {
+        // Fulfillment for the pay-now path (and no-card trials). Status comes from the Subscription, not the success page.
+        const session = event.data.object as Stripe.Checkout.Session;
+        if (session.mode !== "subscription" || !session.subscription) break;
+        if (session.payment_status !== "paid" && session.payment_status !== "no_payment_required") break;
+        const subId = typeof session.subscription === "string" ? session.subscription : session.subscription.id;
+        const subscription = await stripe.subscriptions.retrieve(subId);
+        const priceId = process.env.STRIPE_PRICE_ID;
+        const ours = subscription.metadata?.product === "stackedwork" || (priceId && subscription.items.data.some((i) => i.price?.id === priceId));
+        if (!ours) break;
+        if (subscription.status !== "active" && subscription.status !== "trialing") break;
+        const { data: prior } = await supabase.from("subscriptions").select("stripe_subscription_id").eq("stripe_subscription_id", subscription.id).maybeSingle();
+        await syncSubscription(subscription, !prior && subscription.metadata?.offer === "founding");
         break;
       }
       case "customer.subscription.deleted": {
@@ -119,7 +144,9 @@ export async function POST(request) {
       }
       case "invoice.payment_succeeded": {
         const invoice = event.data.object;
-        if (invoice.billing_reason === "subscription_cycle") {
+        // Renewals, and a pay-now first invoice (amount_paid > 0). A $0 trial invoice must not flip status to active.
+        const firstCharge = invoice.billing_reason === "subscription_create" && (invoice.amount_paid ?? 0) > 0;
+        if (invoice.billing_reason === "subscription_cycle" || firstCharge) {
           await supabase.from("subscriptions").update({
             status: "active",
             updated_at: new Date().toISOString(),

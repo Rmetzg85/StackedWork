@@ -4,7 +4,7 @@ import { saveLangChoice } from "../lib/es-lang";
 import { createClient } from "@supabase/supabase-js";
 import { captureFirstTouch, getFirstTouch } from "../lib/first-touch";
 import { useFounderOffer } from "../lib/use-founder-offer";
-import { trialDays, LIST_PRICE } from "../lib/offer";
+import { trialDays, LIST_PRICE, TRIAL_DAYS } from "../lib/offer";
 import { friendlyAuthError, isExistingAccountSignup, type AuthErrorAction } from "../lib/auth-errors";
 import { funnel } from "../lib/funnel";
 import Honeypot from "../components/Honeypot";
@@ -25,7 +25,7 @@ const CONFIRM_REDIRECT = `${SITE_URL}/?firstrun=1`;
 type Mode = "signin" | "signup" | "forgot";
 type Lang = "en" | "es";
 
-function LoginForm({ initialMode, initialEmail, lang, onEnglish }: { initialMode: "signin" | "signup"; initialEmail: string; lang: Lang; onEnglish: () => void }) {
+function LoginForm({ initialMode, initialEmail, initialPlan, lang, onEnglish }: { initialMode: "signin" | "signup"; initialEmail: string; initialPlan: "trial" | "founding"; lang: Lang; onEnglish: () => void }) {
   // Spanish (yard-sign / Spanish browser, chosen on the homepage) covers the offer, labels, buttons and hints.
   // Auth error messages stay in English (app/lib/auth-errors.ts).
   const es = lang === "es";
@@ -60,6 +60,17 @@ function LoginForm({ initialMode, initialEmail, lang, onEnglish }: { initialMode
 
   const clearMsgs = () => { setError(null); setErrorAction(null); setSuccess(null); setResent(false); };
   const switchMode = (m: Mode) => { setMode(m); clearMsgs(); };
+  // URL is the source of truth (?plan=founding). The other plan is a real link so outreach can share it.
+  const payNow = mode === "signup" && initialPlan === "founding";
+  const signupHref = (founding: boolean) => {
+    const p = new URLSearchParams();
+    p.set("mode", "signup");
+    if (founding) p.set("plan", "founding");
+    if (es) p.set("lang", "es");
+    const trimmed = email.trim();
+    if (trimmed) p.set("email", trimmed.slice(0, 254));
+    return `/login?${p.toString()}`;
+  };
 
   const resendConfirmation = async () => {
     const addr = email.trim();
@@ -121,7 +132,9 @@ function LoginForm({ initialMode, initialEmail, lang, onEnglish }: { initialMode
         // No session = email confirmation required. Say so clearly before moving on to start the trial.
         const needsConfirm = !signUpData?.session;
         if (needsConfirm) {
-          setSuccess(x(`Check your email to confirm your account. We sent a confirmation link to ${cleanEmail}. Starting your free trial…`, `Revise su correo para confirmar su cuenta. Enviamos un enlace de confirmación a ${cleanEmail}. Iniciando su prueba gratis…`));
+          setSuccess(payNow
+            ? x(`Check your email to confirm your account. We sent a confirmation link to ${cleanEmail}. Opening checkout to pay ${LIST_PRICE} today…`, `Revise su correo para confirmar su cuenta. Enviamos un enlace de confirmación a ${cleanEmail}. Abriendo el pago de ${LIST_PRICE} de hoy…`)
+            : x(`Check your email to confirm your account. We sent a confirmation link to ${cleanEmail}. Starting your free trial…`, `Revise su correo para confirmar su cuenta. Enviamos un enlace de confirmación a ${cleanEmail}. Iniciando su prueba gratis…`));
         }
         const shownAt = Date.now();
         funnel("signup_created", { needs_confirm: needsConfirm });
@@ -145,7 +158,7 @@ function LoginForm({ initialMode, initialEmail, lang, onEnglish }: { initialMode
             "Content-Type": "application/json",
             ...(signUpData?.session?.access_token ? { Authorization: `Bearer ${signUpData.session.access_token}` } : {}),
           },
-          body: JSON.stringify({ email: cleanEmail, utm: firstTouch }),
+          body: JSON.stringify(payNow ? { email: cleanEmail, utm: firstTouch, plan: "founding", ...(es ? { lang: "es" } : {}) } : { email: cleanEmail, utm: firstTouch }),
         });
         const data = await res.json().catch(() => ({}));
         checkoutUrl = typeof data?.url === "string" ? data.url : null;
@@ -157,9 +170,13 @@ function LoginForm({ initialMode, initialEmail, lang, onEnglish }: { initialMode
           window.location.href = checkoutUrl;
         } else {
           funnel("signup_checkout_error");
-          setSuccess(needsConfirm
-            ? x(`Your account is created. Check your email (${cleanEmail}) and tap the confirmation link. You'll start your free trial from the app right after. Still no card.`, `Su cuenta está creada. Revise su correo (${cleanEmail}) y toque el enlace de confirmación. Después podrá empezar su prueba gratis desde la aplicación. Sigue sin tarjeta.`)
-            : x("Your account is created. Open the app to start your free trial. Still no card.", "Su cuenta está creada. Abra la aplicación para empezar su prueba gratis. Sigue sin tarjeta."));
+          setSuccess(payNow
+            ? (needsConfirm
+              ? x(`Your account is created. Check your email (${cleanEmail}) and tap the confirmation link. Then open this page again to pay ${LIST_PRICE} today.`, `Su cuenta está creada. Revise su correo (${cleanEmail}) y toque el enlace de confirmación. Luego abra esta página de nuevo para pagar ${LIST_PRICE} hoy.`)
+              : x(`Your account is created. We couldn't open checkout. Stay on this page and submit again to pay ${LIST_PRICE} today.`, `Su cuenta está creada. No pudimos abrir el pago. Quédese en esta página y envíe de nuevo para pagar ${LIST_PRICE} hoy.`))
+            : (needsConfirm
+              ? x(`Your account is created. Check your email (${cleanEmail}) and tap the confirmation link. You'll start your free trial from the app right after. Still no card.`, `Su cuenta está creada. Revise su correo (${cleanEmail}) y toque el enlace de confirmación. Después podrá empezar su prueba gratis desde la aplicación. Sigue sin tarjeta.`)
+              : x("Your account is created. Open the app to start your free trial. Still no card.", "Su cuenta está creada. Abra la aplicación para empezar su prueba gratis. Sigue sin tarjeta.")));
         }
       } else if (mode === "forgot") {
         const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, {
@@ -212,15 +229,19 @@ function LoginForm({ initialMode, initialEmail, lang, onEnglish }: { initialMode
 
       <div style={{ padding: "28px 28px 32px" }}>
         <h1 style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>
-          {mode === "signup" ? x("Start your free trial", "Empiece su prueba gratis") : mode === "signin" ? x("Welcome back", "Bienvenido de nuevo") : x("Reset your password", "Restablecer su contraseña")}
+          {mode === "signup" ? (payNow ? x("Founding member", "Miembro fundador") : x("Start your free trial", "Empiece su prueba gratis")) : mode === "signin" ? x("Welcome back", "Bienvenido de nuevo") : x("Reset your password", "Restablecer su contraseña")}
         </h1>
         {mode === "signup" ? (
           <div data-testid="signup-offer" style={{ margin: "10px 0 22px", padding: "12px 14px", background: "rgba(200,230,74,0.10)", border: "1px solid rgba(200,230,74,0.4)", borderRadius: 10 }}>
             <div style={{ fontSize: 18, fontWeight: 700, color: G, lineHeight: 1.3 }}>
-              {!es && founder.active && founder.headline ? founder.headline : x(`${trialDays(founder)} days free \u00b7 No credit card`, `${trialDays(founder)} días gratis \u00b7 Sin tarjeta de crédito`)}
+              {payNow
+                ? x(`Founding member: start today at ${LIST_PRICE}/mo`, `Miembro fundador: empiece hoy a ${LIST_PRICE}/mes`)
+                : (!es && founder.active && founder.headline ? founder.headline : x(`${trialDays(founder)} days free \u00b7 No credit card`, `${trialDays(founder)} días gratis \u00b7 Sin tarjeta de crédito`))}
             </div>
             <div style={{ fontSize: 13, color: "rgba(245,240,235,0.85)", marginTop: 4, lineHeight: 1.5 }}>
-              {!es && founder.active && founder.sub ? founder.sub : x(`Then ${LIST_PRICE}/mo only if you add a card. If you don't, the trial just ends. Nothing to cancel.`, `Después ${LIST_PRICE}/mes solo si agrega una tarjeta. Si no, la prueba simplemente termina. No hay nada que cancelar.`)}
+              {payNow
+                ? x("Monthly. Cancel anytime. Your card is charged today. This skips the free trial.", "Mensual. Cancele cuando quiera. Se cobra hoy. Esto no incluye la prueba gratis.")
+                : (!es && founder.active && founder.sub ? founder.sub : x(`Then ${LIST_PRICE}/mo only if you add a card. If you don't, the trial just ends. Nothing to cancel.`, `Después ${LIST_PRICE}/mes solo si agrega una tarjeta. Si no, la prueba simplemente termina. No hay nada que cancelar.`))}
             </div>
             {es && <div style={{ fontSize: 12, color: "rgba(245,240,235,0.7)", marginTop: 6 }}>La aplicación está en inglés por ahora.</div>}
           </div>
@@ -332,13 +353,17 @@ function LoginForm({ initialMode, initialEmail, lang, onEnglish }: { initialMode
           <button className="auth-btn" type="submit" disabled={loading || !ready} style={{ marginTop: 4 }}>
             {loading
               ? (mode === "signup" ? x("Creating account...", "Creando cuenta...") : mode === "signin" ? x("Signing in...", "Iniciando sesión...") : x("Sending...", "Enviando..."))
-              : (mode === "signup" ? x("Create Account & Start Trial", "Crear cuenta y empezar prueba") : mode === "signin" ? x("Sign In", "Iniciar sesión") : x("Send Reset Link", "Enviar enlace"))}
+              : (mode === "signup" ? (payNow ? x(`Create Account & Pay ${LIST_PRICE}`, `Crear cuenta y pagar ${LIST_PRICE}`) : x("Create Account & Start Trial", "Crear cuenta y empezar prueba")) : mode === "signin" ? x("Sign In", "Iniciar sesión") : x("Send Reset Link", "Enviar enlace"))}
           </button>
           {mode === "signup" && !success && (
             <p style={{ fontSize: 12, color: "rgba(245,240,235,0.65)", textAlign: "center", lineHeight: 1.5, marginTop: -2 }}>
-              {es
-                ? <>Siguiente: en una página segura de Stripe, toque &ldquo;Start trial&rdquo; (sin tarjeta) y luego confirme su correo.</>
-                : <>Next: tap &ldquo;Start trial&rdquo; on a secure Stripe page (no card), then confirm your email.</>}
+              {payNow
+                ? (es
+                  ? <>Siguiente: ingrese su tarjeta en una página segura de Stripe. Se cobran {LIST_PRICE} hoy y luego cada mes. Después confirme su correo.</>
+                  : <>Next: enter your card on a secure Stripe page. You&apos;re charged {LIST_PRICE} today, then monthly until you cancel. Then confirm your email.</>)
+                : (es
+                  ? <>Siguiente: en una página segura de Stripe, toque &ldquo;Start trial&rdquo; (sin tarjeta) y luego confirme su correo.</>
+                  : <>Next: tap &ldquo;Start trial&rdquo; on a secure Stripe page (no card), then confirm your email.</>)}
             </p>
           )}
         </form>
@@ -351,6 +376,16 @@ function LoginForm({ initialMode, initialEmail, lang, onEnglish }: { initialMode
             >
               {x("← Back to sign in", "← Volver a iniciar sesión")}
             </span>
+          </p>
+        )}
+
+        {mode === "signup" && (
+          <p style={{ marginTop: 16, fontSize: 13, textAlign: "center", lineHeight: 1.5 }}>
+            {payNow ? (
+              <a href={signupHref(false)} data-testid="trial-alt" style={{ color: G, fontWeight: 600 }}>{x(`Prefer the free trial? ${TRIAL_DAYS} days free, no card.`, `¿Prefiere la prueba gratis? ${TRIAL_DAYS} días gratis, sin tarjeta.`)}</a>
+            ) : (
+              <a href={signupHref(true)} data-testid="founding-alt" style={{ color: G, fontWeight: 600 }}>{x(`Founding member: start today at ${LIST_PRICE}/mo`, `Miembro fundador: empiece hoy a ${LIST_PRICE}/mes`)}</a>
+            )}
           </p>
         )}
 
@@ -372,7 +407,7 @@ function LoginForm({ initialMode, initialEmail, lang, onEnglish }: { initialMode
   );
 }
 
-export default function LoginView({ initialMode, initialEmail, initialLang = "en" }: { initialMode: "signin" | "signup"; initialEmail: string; initialLang?: Lang }) {
+export default function LoginView({ initialMode, initialEmail, initialPlan = "trial", initialLang = "en" }: { initialMode: "signin" | "signup"; initialEmail: string; initialPlan?: "trial" | "founding"; initialLang?: Lang }) {
   // initialLang comes from the sw_lang session cookie (set on the homepage), read on the server: no flash.
   const [lang, setLang] = useState<Lang>(initialLang);
   return (
@@ -456,7 +491,7 @@ export default function LoginView({ initialMode, initialEmail, initialLang = "en
           overflow: "hidden",
         }}
       >
-        <LoginForm initialMode={initialMode} initialEmail={initialEmail} lang={lang} onEnglish={() => { saveLangChoice("en"); setLang("en"); }} />
+        <LoginForm initialMode={initialMode} initialEmail={initialEmail} initialPlan={initialPlan} lang={lang} onEnglish={() => { saveLangChoice("en"); setLang("en"); }} />
       </div>
 
       <a href="/" style={{ marginTop: 24, fontSize: 13, color: "rgba(245,240,235,0.6)", textDecoration: "none" }}>

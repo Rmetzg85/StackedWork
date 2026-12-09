@@ -7,6 +7,12 @@
 export const LIST_PRICE = "$49.99";
 /** The one trial length every new account gets. Change it here only. */
 export const TRIAL_DAYS = 30;
+/**
+ * Pay-now signup: same monthly price, no trial. Query param on /login (`plan=founding`).
+ * Distinct from the dormant coupon offer in founder.ts (`offer: "founder"`).
+ */
+export const FOUNDING_PLAN = "founding" as const;
+export const isFoundingPlan = (plan: unknown): boolean => plan === FOUNDING_PLAN;
 /** Alias kept for the dormant founder code path. */
 export const STANDARD_TRIAL_DAYS = TRIAL_DAYS;
 export const FOUNDER_LIMIT = 20;

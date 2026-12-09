@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { TRIAL_DAYS } from "../lib/offer";
+import { TRIAL_DAYS, LIST_PRICE } from "../lib/offer";
 import { Suspense } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { friendlyAuthError } from "../lib/auth-errors";
@@ -18,6 +18,7 @@ function WelcomeContent() {
   // Set by /api/checkout only on the (dormant) founder path. That trial length differs, so it's left unnumbered here
   // (never shows the founder length on a hand-typed ?offer=founder URL while the offer is off).
   const founderTrial = searchParams.get("offer") === "founder";
+  const paidNow = searchParams.get("plan") === "founding";
   const [checking, setChecking] = useState(true);
   const [signupEmail, setSignupEmail] = useState<string | null>(null);
   const [resendMsg, setResendMsg] = useState<string | null>(null);
@@ -136,6 +137,8 @@ function WelcomeContent() {
         >
           {checking
             ? "Opening your dashboard…"
+            : paidNow
+            ? <>We sent a confirmation link to <strong style={{ color: "#F5F0EB" }}>{signupEmail || "the email you signed up with"}</strong>. Tap it to open StackedWork. Your subscription is active at {LIST_PRICE}/mo. Cancel anytime in Settings → Manage Billing.</>
             : <>We sent a confirmation link to <strong style={{ color: "#F5F0EB" }}>{signupEmail || "the email you signed up with"}</strong>. Tap it to open StackedWork. It works on any device. Your {founderTrial ? "" : `${TRIAL_DAYS}-day `}free trial has started (no credit card on file), and the link takes you straight to <strong style={{ color: G }}>log your first job by voice</strong>.</>}
         </p>
 
@@ -164,7 +167,7 @@ function WelcomeContent() {
           {[
             { icon: "📧", text: "Open the confirmation email we just sent and tap the link" },
             { icon: "🎤", text: "You'll land on \u201cLog your first job by voice\u201d \u2014 or type it instead" },
-            { icon: "🚀", text: "Your dashboard is ready right away — no setup call needed" },
+            { icon: "🚀", text: paidNow ? `Your plan is active at ${LIST_PRICE}/mo. Cancel anytime in Settings.` : "Your dashboard is ready right away — no setup call needed" },
           ].map((item, i) => (
             <div
               key={i}

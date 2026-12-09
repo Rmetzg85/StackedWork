@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import Stripe from "stripe";
 import { stripeClient } from "../../lib/stripe-client";
 import { founderCouponId, founderSpotsLeft, FOUNDER_META, FOUNDER_TRIAL_DAYS } from "../../lib/founder";
-import { TRIAL_DAYS } from "../../lib/offer";
+import { TRIAL_DAYS, isFoundingPlan } from "../../lib/offer";
 import { createClient } from "@supabase/supabase-js";
 import { normalizeTrade } from "../../lib/first-touch";
 
@@ -77,6 +77,28 @@ export async function POST(request) {
       ...(founder ? { discounts: [{ coupon: founderCouponId()! }] } : { allow_promotion_codes: true }),
       ...(userId ? { client_reference_id: userId } : {}),
     });
+
+    // Founding member: same STRIPE_PRICE_ID, charged today, no trial. Does not use the dormant founder coupon.
+    // A failure here must not fall through to the free trial.
+    if (isFoundingPlan(body?.plan)) {
+      const site = process.env.NEXT_PUBLIC_SITE_URL;
+      const langQs = body?.lang === "es" ? "&lang=es" : "";
+      const paid = await stripe.checkout.sessions.create({
+        mode: "subscription",
+        customer: customer?.id || undefined,
+        customer_email: customer ? undefined : (email || undefined),
+        line_items: [{ price: process.env.STRIPE_PRICE_ID, quantity: 1 }],
+        subscription_data: {
+          metadata: { ...baseMeta, offer: "founding" },
+        },
+        payment_method_collection: "always",
+        success_url: `${site}/welcome?session_id={CHECKOUT_SESSION_ID}&plan=founding`,
+        cancel_url: `${site}/login?mode=signup&plan=founding${langQs}`,
+        allow_promotion_codes: true,
+        ...(userId ? { client_reference_id: userId } : {}),
+      });
+      return NextResponse.json({ url: paid.url });
+    }
 
     // Founder offer (staged): only when STRIPE_FOUNDER_COUPON_ID is set AND live spots remain. Any Stripe problem on
     // this path (count failed, coupon used up or invalid) falls back to the standard TRIAL_DAYS (30-day) checkout.

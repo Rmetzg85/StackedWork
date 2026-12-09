@@ -10,7 +10,7 @@ export const FAQS: Faq[] = [
   { q: "Who is StackedWork for?",
     a: "StackedWork is for small contracting businesses and solo tradespeople, such as handymen, plumbers, electricians, HVAC techs, roofers, painters, and general contractors. It is built for people who run the business from the truck rather than from an office." },
   { q: "How much does StackedWork cost?",
-    a: `StackedWork costs ${LIST_PRICE} per month after a ${TRIAL_DAYS}-day free trial. There is one plan, with no setup fee. Applicable taxes may be added.` },
+    a: `StackedWork costs ${LIST_PRICE} per month after a ${TRIAL_DAYS}-day free trial. You can also skip the trial and pay ${LIST_PRICE} today, then monthly until you cancel. There is one plan, with no setup fee. Applicable taxes may be added.` },
   { q: "Do I need a credit card to start the free trial?",
     a: `No, the ${TRIAL_DAYS}-day free trial does not require a credit card. You sign up with an email address and a password, then tap "Start trial" on a secure Stripe page without entering a card.` },
   { q: "What happens when the free trial ends?",
