@@ -143,14 +143,19 @@ export async function POST(request) {
         break;
       }
       case "invoice.payment_succeeded": {
-        const invoice = event.data.object;
+        const invoice = event.data.object as Stripe.Invoice;
         // Renewals, and a pay-now first invoice (amount_paid > 0). A $0 trial invoice must not flip status to active.
         const firstCharge = invoice.billing_reason === "subscription_create" && (invoice.amount_paid ?? 0) > 0;
         if (invoice.billing_reason === "subscription_cycle" || firstCharge) {
-          await supabase.from("subscriptions").update({
-            status: "active",
-            updated_at: new Date().toISOString(),
-          }).eq("stripe_customer_id", invoice.customer);
+          const subRef = invoice.subscription;
+          const subId = typeof subRef === "string" ? subRef : subRef?.id;
+          // This invoice's subscription only. A customer-wide update would mark an older canceled row active again.
+          if (subId) {
+            await supabase.from("subscriptions").update({
+              status: "active",
+              updated_at: new Date().toISOString(),
+            }).eq("stripe_subscription_id", subId);
+          }
         }
         break;
       }

@@ -65,4 +65,7 @@ test("webhook records the subscription status and treats a paid first invoice as
   assert.match(s, /checkout\.session\.async_payment_succeeded/);
   assert.match(s, /subscription_create" && \(invoice\.amount_paid \?\? 0\) > 0/);
   assert.match(s, /offer === "founding"/);
+  const paid = s.slice(s.indexOf('case "invoice.payment_succeeded"'));
+  assert.match(paid, /\.eq\("stripe_subscription_id", subId\)/);
+  assert.doesNotMatch(paid, /stripe_customer_id/);
 });
